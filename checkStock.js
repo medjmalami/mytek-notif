@@ -7,11 +7,6 @@
  * button presence, and raw text fallback), so it keeps working even if
  * one selector changes. Sends a push notification via ntfy.sh the
  * moment the product goes IN STOCK (and optionally on every check).
- *
- * Usage:
- *   node check-stock.js
- *
- * Config: edit the CONFIG block below, or set env vars (see README.md).
  */
 
 const cheerio = require("cheerio");
