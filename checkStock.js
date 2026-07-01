@@ -33,7 +33,7 @@ const CONFIG = {
 
 // ---------------------------------------------------------------------------
 
-let lastStatus = null; // null | "in_stock" | "out_of_stock" | "unknown"
+let lastStatus = null; // null | "in_stock" | "out_of_stock" | "coming_soon" | "unknown"
 let checkCount = 0;
 
 async function fetchPage(url) {
@@ -67,6 +67,9 @@ function detectStock(html) {
     const cls = (stockStatusEl.attr("class") || "").toLowerCase();
     const title = (stockStatusEl.attr("title") || "").toLowerCase();
 
+    if (title.includes("arrivage")) {
+      return { status: "coming_soon", reason: "data-role=stockStatus -> title mentions 'en arrivage'" };
+    }
     if (href.includes("outofstock") || cls.includes("unavailable") || title.includes("epuis")) {
       return { status: "out_of_stock", reason: "data-role=stockStatus -> OutOfStock/unavailable/Epuisé" };
     }
@@ -101,12 +104,16 @@ function detectStock(html) {
     bodyText
   );
   const mentionsInStock = /\ben stock\b/.test(bodyText);
+  const mentionsComingSoon = /en arrivage|arrivage prochain|prochainement disponible/.test(bodyText);
 
   if (mentionsOutOfStock && !hasEnabledAddToCart) {
     return { status: "out_of_stock", reason: "text mentions épuisé/rupture de stock" };
   }
   if (hasEnabledAddToCart || mentionsInStock) {
     return { status: "in_stock", reason: "add-to-cart button enabled / 'en stock' text" };
+  }
+  if (mentionsComingSoon) {
+    return { status: "coming_soon", reason: "text mentions 'en arrivage'" };
   }
 
   return { status: "unknown", reason: "no reliable signal found" };
@@ -156,15 +163,6 @@ async function runCheck() {
     console.log(`[debug] Contains stockStatus block: ${hasStockBlock}`);
 
     result = detectStock(html);
-
-    if (result.status === "unknown") {
-      const fs = require("fs");
-      fs.writeFileSync("debug-page.html", html);
-      const matches = [...html.matchAll(/.{80}stock.{80}/gis)].map((m) => m[0]);
-      console.log(`[debug] Saved full page to debug-page.html`);
-      console.log(`[debug] Found ${matches.length} snippet(s) mentioning "stock":`);
-      matches.slice(0, 10).forEach((m, i) => console.log(`  ${i + 1}: ${m.replace(/\s+/g, " ")}`));
-    }
   } catch (err) {
     console.error(`[${timestamp()}] Fetch/parse error:`, err.message);
     if (checkCount === 1 || CONFIG.notifyEveryCheck) {
@@ -193,12 +191,17 @@ async function runCheck() {
       `Pas encore disponible (vérifié à ${timestamp()}).`,
       { priority: "low", tags: "x" }
     );
-  } else if (result.status === "unknown" && checkCount === 1) {
-    // First check couldn't determine status — flag it once so you can
-    // tweak the script instead of silently polling something broken.
+  } else if (result.status === "coming_soon" && (changed || CONFIG.notifyEveryCheck)) {
+    await sendNtfy(
+      "🟠 En arrivage",
+      `Le produit est annoncé "en arrivage" (bientôt disponible, pas encore en stock).\n${CONFIG.url}`,
+      { priority: "default", tags: "hourglass" }
+    );
+  } else if (result.status === "unknown" && (changed || CONFIG.notifyEveryCheck)) {
+    // Just notify — no file writing, no snippet dumping.
     await sendNtfy(
       "🟡 Statut incertain",
-      `Je n'ai pas réussi à détecter le statut du stock automatiquement. Vérifie le site manuellement et ajuste le script si besoin.\n${CONFIG.url}`,
+      `Je n'ai pas réussi à détecter le statut du stock automatiquement (${result.reason}).\n${CONFIG.url}`,
       { priority: "high", tags: "question" }
     );
   }
